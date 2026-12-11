@@ -143,10 +143,36 @@
     hero.dataset.inkHeroBooks = "1";
   }
 
+  // Keyed by the CMS alt text (lowercase)
+  var PORTFOLIO_BOOKS = {
+    "build law love": { title: "Build Law Love", author: "Joy Baillargeon" },
+    "the five little cars": { title: "The Five Little Cars", author: "Mary-Arden Brennan" },
+    "shoot par in 30 days!": { title: "Shoot Par in 30 Days!", author: "Brian J. Hoopsick" },
+    "rescued from darkness": { title: "Rescued from Darkness", author: "Marcus Hall" },
+    "european climate plan": { title: "European Climate Plan", author: "Jonas Cornelius Beer" },
+    "my wings carried me": { title: "My Wings Carried Me", author: "Penny Mullen-Schweitzer" },
+    behave: { title: "Behave", author: "Brett White" },
+    "rory ruckus": { title: "Rory Ruckus", author: "Rich Cavagnaro" },
+  };
+
+  // "Books We've Proudly Worked On" (inner pages), "Our Proud, Books We Have Worked On" (home),
+  // "Books We Are Proud to Have Supported" (book-editing)
+  var PORTFOLIO_HEADING = /Proud.*(Worked|Supported)/i;
+
   function findPortfolioSection() {
     var heading = Array.prototype.slice.call(document.querySelectorAll("h2")).find(function (h) {
-      return /Proudly\s*Worked/i.test(h.textContent || "");
+      return PORTFOLIO_HEADING.test(h.textContent || "");
     });
+    if (heading) {
+      // "Book We've Proudly Worked On" -> "Books We've Proudly Worked On"
+      var walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        var node = walker.currentNode;
+        if (!node.nodeValue.trim()) continue;
+        node.nodeValue = node.nodeValue.replace(/^(\s*)Book(\s|$)/, "$1Books$2");
+        break;
+      }
+    }
     return heading ? heading.closest("section") : null;
   }
 
@@ -215,22 +241,33 @@
     grid.className = "ink-portfolio-grid";
 
     data.slice(0, 8).forEach(function (d) {
+      var info = PORTFOLIO_BOOKS[d.title.toLowerCase()] || { title: d.title, author: "" };
       var card = document.createElement("figure");
       card.className = "ink-portfolio-card";
+      var cover = document.createElement("div");
+      cover.className = "ink-portfolio-cover";
       var image = document.createElement("img");
       image.src = d.src;
-      image.alt = d.alt;
+      image.alt = info.title + " book cover";
       image.loading = "lazy";
       image.decoding = "async";
+      cover.appendChild(image);
       var cap = document.createElement("figcaption");
-      cap.textContent = d.title;
-      card.appendChild(image);
+      var title = document.createElement("strong");
+      title.textContent = info.title;
+      cap.appendChild(title);
+      if (info.author) {
+        var author = document.createElement("span");
+        author.textContent = info.author;
+        cap.appendChild(author);
+      }
+      card.appendChild(cover);
       card.appendChild(cap);
       grid.appendChild(card);
     });
 
     var heading = Array.prototype.slice.call(section.querySelectorAll("h2")).find(function (h) {
-      return /Proudly\s*Worked/i.test(h.textContent || "");
+      return PORTFOLIO_HEADING.test(h.textContent || "");
     });
     var headerBlock = heading ? heading.parentElement : null;
     while (headerBlock && headerBlock.parentElement !== section) headerBlock = headerBlock.parentElement;
@@ -370,30 +407,207 @@
     });
   }
 
+  function isServiceDetailPage() {
+    var p = (location.pathname || "/").replace(/\\/g, "/").replace(/\/+$/, "");
+    return /\/(services|ghostwriting|book-editing|book-formatting|proofreading|author-website|book-cover-design|book-illustration|book-publishing)(\/index\.html)?$/i.test(
+      p
+    );
+  }
+
+  function serviceSlug() {
+    var p = (location.pathname || "/").replace(/\\/g, "/").replace(/\/+$/, "");
+    var m = p.match(
+      /\/(services|ghostwriting|book-editing|book-formatting|proofreading|author-website|book-cover-design|book-illustration|book-publishing)(?:\/index\.html)?$/i
+    );
+    return m ? m[1].toLowerCase() : "";
+  }
+
+  function isProcessSectionText(text) {
+    if (!text) return false;
+    // Header-only process blocks (empty steps) still show "The Process" + How We…
+    if (/The Process/i.test(text) && /How (We |Our )/i.test(text)) return true;
+    if (/The Process/i.test(text) && /From Manuscript/i.test(text)) return true;
+    if (/Phase\s*0?\s*1/i.test(text) && /The Process/i.test(text)) return true;
+    if (/How Our .{0,80}Services Work/i.test(text) && text.length < 1200) return true;
+    return false;
+  }
+
+  function hideProcessTimeline() {
+    if (!isServiceDetailPage()) return;
+    document.querySelectorAll("main section").forEach(function (sec) {
+      var text = (sec.textContent || "").replace(/\s+/g, " ").trim();
+      var markedWhy = sec.getAttribute("data-ink-seo-why") === "1";
+      // If React restored Process content into a Why-marked slot, treat as process again
+      var looksLikeWhy = markedWhy && (!!sec.querySelector(".ink-why-row") || /Why Choose|Talk to an (expert|editor)/i.test(text));
+      var isProcess = isProcessSectionText(text) && !looksLikeWhy;
+
+      if (!isProcess) {
+        if (sec.getAttribute("data-ink-process-hidden") === "1" && !markedWhy) {
+          sec.style.removeProperty("display");
+          sec.removeAttribute("data-ink-process-hidden");
+          sec.removeAttribute("aria-hidden");
+        }
+        return;
+      }
+
+      sec.style.setProperty("display", "none", "important");
+      sec.setAttribute("data-ink-process-hidden", "1");
+      sec.setAttribute("aria-hidden", "true");
+      sec.removeAttribute("data-ink-seo-why");
+      sec.removeAttribute("data-ink-seo-injected");
+    });
+  }
+
+  function findWhyInsertPoint() {
+    var main = document.querySelector("main main") || document.querySelector("main");
+    if (!main) return null;
+
+    // Prefer right after the hidden process section
+    var hidden = main.querySelector("section[data-ink-process-hidden='1']");
+    if (hidden && hidden.nextSibling) return hidden.nextElementSibling || hidden.nextSibling;
+    if (hidden) return hidden.nextElementSibling;
+
+    var sections = main.querySelectorAll(":scope > section, :scope > main > section, section");
+    var i;
+    for (i = 0; i < sections.length; i++) {
+      var t = (sections[i].textContent || "").replace(/\s+/g, " ");
+      if (/Our Work|Proudly Worked|Books We Have Worked|Book We've Proudly/i.test(t)) {
+        return sections[i];
+      }
+    }
+    for (i = 0; i < sections.length; i++) {
+      var t2 = (sections[i].textContent || "").replace(/\s+/g, " ");
+      if (/Why Authors Love|Got Questions|Start Your Book/i.test(t2)) return sections[i];
+    }
+    return null;
+  }
+
+  var whyCache = {};
+  var whyFetchInFlight = {};
+
+  function insertWhyNode(html) {
+    if (!html) return;
+    if (document.querySelector("[data-ink-seo-why='1']:not([data-ink-process-hidden])")) return;
+
+    var wrap = document.createElement("div");
+    wrap.innerHTML = html.trim();
+    var node = wrap.firstElementChild;
+    if (!node) return;
+    node.setAttribute("data-ink-seo-injected", "1");
+
+    // Fill the React-owned process slot in place so hydration cannot orphan/remove a sibling
+    var slot =
+      document.querySelector("main section[data-ink-process-hidden='1']") ||
+      document.querySelector("main section.bg-primary-950");
+    if (slot) {
+      var slotText = (slot.textContent || "").replace(/\s+/g, " ");
+      var isProcessSlot =
+        /The Process/i.test(slotText) ||
+        /Phase\s*0?\s*1/i.test(slotText) ||
+        /How Our .+ Services Work/i.test(slotText) ||
+        /How We (Transform|Turn|Give|Build|Create|Bring|From Manuscript)/i.test(slotText) ||
+        slot.getAttribute("data-ink-process-hidden") === "1";
+      if (isProcessSlot) {
+        slot.className = node.className;
+        slot.style.removeProperty("display");
+        slot.removeAttribute("aria-hidden");
+        slot.removeAttribute("data-ink-process-hidden");
+        slot.setAttribute("data-ink-seo-why", "1");
+        slot.setAttribute("data-ink-seo-injected", "1");
+        slot.innerHTML = node.innerHTML;
+        return;
+      }
+    }
+
+    var anchor = findWhyInsertPoint();
+    if (anchor && anchor.parentNode) {
+      anchor.parentNode.insertBefore(node, anchor);
+      return;
+    }
+    var footer = document.querySelector("footer");
+    if (footer && footer.parentNode) {
+      footer.parentNode.insertBefore(node, footer);
+      return;
+    }
+  }
+
+  function ensureWhySection() {
+    if (!isServiceDetailPage()) return;
+    var existing = document.querySelector("[data-ink-seo-why='1']");
+    if (existing) {
+      var existingText = (existing.textContent || "").replace(/\s+/g, " ");
+      // Broken slot: process header came back — clear and re-inject
+      if (isProcessSectionText(existingText) && !existing.querySelector(".ink-why-row") && !/Talk to an (expert|editor)/i.test(existingText)) {
+        existing.removeAttribute("data-ink-seo-why");
+        existing.removeAttribute("data-ink-seo-injected");
+      } else {
+        return;
+      }
+    }
+
+    var slug = serviceSlug();
+    if (!slug) return;
+
+    if (whyCache[slug]) {
+      insertWhyNode(whyCache[slug]);
+      return;
+    }
+    if (whyFetchInFlight[slug]) return;
+    whyFetchInFlight[slug] = true;
+
+    fetch("/assets/brand/seo-why/" + slug + ".html?v=pro27", { credentials: "same-origin" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("why fetch failed");
+        return r.text();
+      })
+      .then(function (html) {
+        whyCache[slug] = html;
+        whyFetchInFlight[slug] = false;
+        insertWhyNode(html);
+      })
+      .catch(function () {
+        whyFetchInFlight[slug] = false;
+      });
+  }
+
+  var whyInjectScheduled = false;
+  function scheduleWhyEnsure() {
+    if (whyInjectScheduled) return;
+    whyInjectScheduled = true;
+    setTimeout(function () {
+      whyInjectScheduled = false;
+      hideProcessTimeline();
+      ensureWhySection();
+    }, 80);
+  }
+
   function run() {
     hideFunkyHero3D();
     fixNextImages();
     fixBlogCards();
     fixDropCap();
+    hideProcessTimeline();
+    ensureWhySection();
     if (isHomePage()) {
       replaceHeroBooks();
-      cleanPortfolio();
     } else {
       clearHeroBooksEverywhere();
     }
+    cleanPortfolio();
     fixOverview();
   }
 
   run();
   document.addEventListener("DOMContentLoaded", run);
   window.addEventListener("load", run);
-  [300, 900, 1800, 3200].forEach(function (t) {
+  [200, 600, 1200, 2200, 4000].forEach(function (t) {
     setTimeout(run, t);
   });
   new MutationObserver(function () {
     hideFunkyHero3D();
     fixNextImages();
     fixDropCap();
+    scheduleWhyEnsure();
     if (isHomePage()) replaceHeroBooks();
     else clearHeroBooksEverywhere();
   }).observe(document.documentElement, { childList: true, subtree: true });
